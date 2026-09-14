@@ -5,3 +5,4 @@ streamlit
 numpy
 pypdf
 python-docx
+reportlab

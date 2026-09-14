@@ -1,10 +1,17 @@
 import streamlit as st
-import time
 import io
 import csv
+import re
+from datetime import datetime
 from see_reranker import SEEReranker
 
-# Page Config
+# ReportLab imports for PDF generation
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+
+# 1. Page Configuration
 st.set_page_config(
     page_title="SEE Neural Search Engine | Enterprise Re-ranker",
     page_icon="⚡",
@@ -12,386 +19,144 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# World-Class Enterprise SaaS CSS Styling
+# 2. Tailwind CSS CDN & Streamlit Polish
 st.markdown("""
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+    tailwind.config = {
+        theme: {
+            extend: {
+                colors: {
+                    slate: { 950: '#070B12', 900: '#0F172A', 800: '#1E293B' },
+                    indigo: { 500: '#6366F1', 600: '#4F46E5' },
+                    emerald: { 500: '#10B981', 400: '#34D399' }
+                }
+            }
+        }
+    }
+</script>
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800;900&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&display=swap');
 
-    :root {
-        --bg-main: #090D16;
-        --bg-card: rgba(17, 24, 39, 0.75);
-        --border-subtle: rgba(255, 255, 255, 0.08);
-        --border-accent: rgba(99, 102, 241, 0.4);
-        --primary: #6366F1;
-        --primary-glow: rgba(99, 102, 241, 0.25);
-        --emerald: #10B981;
-        --cyan: #06B6D4;
-        --amber: #F59E0B;
-        --rose: #F43F5E;
+    /* Hide Streamlit Deploy Button & Header Elements */
+    .stDeployButton, [data-testid="stToolbar"], [data-testid="stDecoration"], 
+    [data-testid="stStatusWidget"], #MainMenu, header, footer {
+        display: none !important;
+        visibility: hidden !important;
     }
 
+    /* Base Typography & Background */
     html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: 'Plus Jakarta Sans', sans-serif;
         color: #E2E8F0;
     }
-
-    /* Streamlit Root Background */
     .stApp {
-        background-color: var(--bg-main) !important;
+        background-color: #070B12 !important;
         background-image: 
-            radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.12) 0px, transparent 50%),
-            radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.08) 0px, transparent 50%),
-            radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.06) 0px, transparent 50%) !important;
+            radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 45%),
+            radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.1) 0px, transparent 45%),
+            radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.08) 0px, transparent 50%) !important;
+    }
+    .block-container {
+        padding-top: 1.25rem !important;
+        padding-bottom: 2rem !important;
+        max-width: 96% !important;
     }
 
-    /* Top Navigation Banner */
-    .top-nav {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 14px 28px;
-        background: rgba(15, 23, 42, 0.8);
-        border: 1px solid var(--border-subtle);
-        border-radius: 16px;
-        margin-bottom: 28px;
-        backdrop-filter: blur(16px);
+    /* Modern Tailwind Styled Form Inputs */
+    .stTextInput input, .stTextArea textarea {
+        background: rgba(15, 23, 42, 0.75) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        border-radius: 0.75rem !important;
+        color: #F8FAFC !important;
     }
-    
-    .nav-brand {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-    }
-    
-    .brand-logo {
-        width: 38px;
-        height: 38px;
-        background: linear-gradient(135deg, #6366F1 0%, #06B6D4 100%);
-        border-radius: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 1.25rem;
-        box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
-    }
-    
-    .brand-text {
-        font-family: 'Outfit', sans-serif;
-        font-size: 1.35rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-        background: linear-gradient(90deg, #FFFFFF 0%, #CBD5E1 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-    }
-    
-    .status-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-size: 0.75rem;
-        font-weight: 700;
-        background: rgba(16, 185, 129, 0.12);
-        color: #34D399;
-        border: 1px solid rgba(16, 185, 129, 0.25);
-    }
-    
-    .pulse-dot {
-        width: 7px;
-        height: 7px;
-        background-color: #10B981;
-        border-radius: 50%;
-        box-shadow: 0 0 8px #10B981;
+    .stTextInput input:focus, .stTextArea textarea:focus {
+        border-color: #6366F1 !important;
+        box-shadow: 0 0 0 1px #6366F1 !important;
     }
 
-    /* Section Headers */
-    .section-title {
-        font-family: 'Outfit', sans-serif;
-        font-size: 1.1rem;
-        font-weight: 700;
-        color: #F1F5F9;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 14px;
-    }
-
-    /* KPI Summary Cards */
-    .kpi-container {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 16px;
-        margin-bottom: 24px;
-    }
-    
-    .kpi-box {
-        background: var(--bg-card);
-        border: 1px solid var(--border-subtle);
-        border-radius: 14px;
-        padding: 16px 20px;
-        backdrop-filter: blur(12px);
-        position: relative;
-        overflow: hidden;
-    }
-    
-    .kpi-box::after {
-        content: '';
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 2px;
-        background: linear-gradient(90deg, transparent, rgba(99, 102, 241, 0.6), transparent);
-    }
-    
-    .kpi-label {
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: #94A3B8;
-        margin-bottom: 4px;
-    }
-    
-    .kpi-val {
-        font-family: 'Outfit', sans-serif;
-        font-size: 1.7rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-    }
-
-    /* Engine Comparison Columns */
-    .engine-header {
-        border-radius: 12px 12px 0 0;
-        padding: 14px 18px;
-        font-family: 'Outfit', sans-serif;
-        font-size: 1.05rem;
-        font-weight: 700;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-    
-    .std-header {
-        background: linear-gradient(90deg, rgba(30, 41, 59, 0.9) 0%, rgba(15, 23, 42, 0.9) 100%);
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        border-bottom: none;
-        color: #CBD5E1;
-    }
-    
-    .see-header {
-        background: linear-gradient(90deg, rgba(16, 185, 129, 0.18) 0%, rgba(6, 182, 212, 0.18) 100%);
-        border: 1px solid rgba(16, 185, 129, 0.4);
-        border-bottom: none;
-        color: #6EE7B7;
-    }
-
-    .engine-body {
-        background: rgba(15, 23, 42, 0.45);
-        border: 1px solid var(--border-subtle);
-        border-top: none;
-        border-radius: 0 0 14px 14px;
-        padding: 16px;
-        margin-bottom: 24px;
-    }
-
-    /* Ranked Document Item Card */
-    .doc-card {
-        background: rgba(30, 41, 59, 0.5);
-        border: 1px solid rgba(255, 255, 255, 0.06);
-        border-radius: 12px;
-        padding: 16px 18px;
-        margin-bottom: 12px;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-        position: relative;
-    }
-    
-    .doc-card:hover {
-        transform: translateY(-2px);
-        background: rgba(30, 41, 59, 0.75);
-        border-color: rgba(99, 102, 241, 0.35);
-        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
-    }
-    
-    .doc-card-top1 {
-        background: linear-gradient(135deg, rgba(99, 102, 241, 0.14) 0%, rgba(30, 41, 59, 0.6) 100%);
-        border: 1px solid rgba(99, 102, 241, 0.5);
-        box-shadow: 0 4px 20px rgba(99, 102, 241, 0.15);
-    }
-
-    .doc-header-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 8px;
-    }
-
-    .rank-medal {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-family: 'Outfit', sans-serif;
-        font-size: 0.85rem;
-        font-weight: 800;
-        padding: 2px 10px;
-        border-radius: 6px;
-    }
-    
-    .rank-gold {
-        background: linear-gradient(135deg, #F59E0B, #D97706);
-        color: #FFFFFF;
-        box-shadow: 0 2px 8px rgba(245, 158, 11, 0.3);
-    }
-    
-    .rank-silver {
-        background: linear-gradient(135deg, #94A3B8, #64748B);
-        color: #FFFFFF;
-    }
-    
-    .rank-bronze {
-        background: linear-gradient(135deg, #B45309, #78350F);
-        color: #FFFFFF;
-    }
-    
-    .rank-normal {
-        background: rgba(255, 255, 255, 0.08);
-        color: #94A3B8;
-        font-weight: 700;
-    }
-
-    .score-pill {
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.8rem;
-        font-weight: 700;
-        padding: 3px 10px;
-        border-radius: 6px;
-        background: rgba(99, 102, 241, 0.18);
-        color: #A5B4FC;
-        border: 1px solid rgba(99, 102, 241, 0.3);
-    }
-    
-    .score-pill-high {
-        background: rgba(16, 185, 129, 0.18);
-        color: #6EE7B7;
-        border-color: rgba(16, 185, 129, 0.35);
-    }
-
-    .doc-body-text {
-        font-size: 0.9rem;
-        line-height: 1.55;
-        color: #CBD5E1;
-    }
-
-    .file-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: #38BDF8;
-        background: rgba(56, 189, 248, 0.1);
-        padding: 2px 8px;
-        border-radius: 4px;
-        border: 1px solid rgba(56, 189, 248, 0.2);
-        margin-bottom: 6px;
-    }
-
-    /* Prune/Drop Tag */
-    .prune-card {
-        background: rgba(244, 63, 94, 0.07);
-        border-left: 3px solid #F43F5E;
-        padding: 10px 14px;
-        border-radius: 0 8px 8px 0;
-        margin-bottom: 8px;
-        font-size: 0.83rem;
-        color: #FDA4AF;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-    
-    .prune-badge {
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 800;
-        background: rgba(244, 63, 94, 0.2);
-        color: #FB7185;
-        padding: 2px 8px;
-        border-radius: 4px;
-    }
-
-    /* Enterprise Launch Button */
+    /* Buttons */
     .stButton > button {
         background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 50%, #DB2777 100%) !important;
         color: #FFFFFF !important;
         font-family: 'Outfit', sans-serif !important;
         font-weight: 700 !important;
         font-size: 1.05rem !important;
-        letter-spacing: 0.02em !important;
-        padding: 14px 28px !important;
-        border-radius: 12px !important;
+        padding: 0.75rem 1.75rem !important;
+        border-radius: 0.75rem !important;
         border: 1px solid rgba(255, 255, 255, 0.15) !important;
-        box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35) !important;
-        transition: all 0.25s ease !important;
+        box-shadow: 0 4px 20px rgba(99, 102, 241, 0.35) !important;
+        transition: all 0.2s ease !important;
     }
-    
     .stButton > button:hover {
         transform: translateY(-2px) !important;
-        box-shadow: 0 10px 30px rgba(124, 58, 237, 0.5) !important;
+        box-shadow: 0 8px 25px rgba(124, 58, 237, 0.5) !important;
     }
 
-    /* Custom scrollbars */
-    ::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
-    }
-    ::-webkit-scrollbar-track {
-        background: rgba(15, 23, 42, 0.6);
-    }
-    ::-webkit-scrollbar-thumb {
-        background: rgba(99, 102, 241, 0.4);
-        border-radius: 4px;
+    .stDownloadButton > button {
+        background: linear-gradient(135deg, #059669 0%, #0D9488 100%) !important;
+        color: #FFFFFF !important;
+        font-family: 'Outfit', sans-serif !important;
+        font-weight: 700 !important;
+        padding: 0.65rem 1.5rem !important;
+        border-radius: 0.65rem !important;
+        border: 1px solid rgba(255, 255, 255, 0.15) !important;
+        box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3) !important;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# Model Loader
+# 3. Model Loader
 @st.cache_resource
 def load_model():
     return SEEReranker()
 
-# Top Enterprise Navbar
+# 4. Smart Query Term Highlighter
+def highlight_query_terms(text, query, mode="html"):
+    stopwords = {"what", "when", "where", "which", "with", "from", "that", "this", "these", "those", "have", "been", "will", "does", "using", "then", "than", "each", "were", "some", "such", "into", "more", "most", "also", "about", "given"}
+    raw_words = re.findall(r'\b[a-zA-Z0-9_\-]+\b', query)
+    keywords = [w for w in raw_words if len(w) >= 3 and w.lower() not in stopwords]
+    
+    if not keywords:
+        return text
+        
+    keywords = sorted(list(set(keywords)), key=len, reverse=True)
+    pattern = re.compile(r'(' + '|'.join(re.escape(k) for k in keywords) + r')', re.IGNORECASE)
+    
+    if mode == "html":
+        return pattern.sub(r'<mark class="bg-indigo-500/30 text-indigo-300 font-bold px-1.5 py-0.5 rounded border border-indigo-500/40">\1</mark>', text)
+    elif mode == "pdf":
+        safe_text = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        return pattern.sub(r'<font color="#4F46E5"><b>\1</b></font>', safe_text)
+    return text
+
+# 5. Top Navigation Header (Tailwind HTML)
 st.markdown("""
-<div class="top-nav">
-    <div class="nav-brand">
-        <div class="brand-logo">⚡</div>
+<div class="flex items-center justify-between p-4 px-6 bg-slate-900/80 border border-slate-700/50 rounded-2xl mb-6 backdrop-blur-xl shadow-xl">
+    <div class="flex items-center gap-3.5">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-xl shadow-lg shadow-indigo-500/30">⚡</div>
         <div>
-            <div class="brand-text">SEE Enterprise Neural Re-ranker</div>
-            <div style="font-size: 0.78rem; color: #94A3B8;">SIGIR '25 Research Implementation • Multi-Layer Cascading Early Exit</div>
+            <h1 class="text-xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 font-['Outfit'] m-0">SEE Enterprise Neural Re-ranker</h1>
+            <p class="text-xs text-slate-400 m-0">SIGIR '25 Research Specification • Multi-Layer Cascading Early Exit</p>
         </div>
     </div>
-    <div style="display: flex; gap: 10px; align-items: center;">
-        <span class="status-pill"><span class="pulse-dot"></span> MODEL ACTIVE</span>
+    <div class="flex items-center gap-2 px-3 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full text-xs font-bold tracking-wide">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shadow-sm shadow-emerald-500"></span> ENGINE ONLINE
     </div>
 </div>
 """, unsafe_allow_html=True)
 
-# Sidebar
+# 6. Sidebar Engine Controls
 with st.sidebar:
     st.markdown("### 🎛️ Engine Configuration")
-    
     try:
         reranker = load_model()
-        st.caption("Backend Device: `CPU / PyTorch SDPA` • Model: `ms-marco-MiniLM-L-12-v2`")
+        st.caption("Backend: `PyTorch SDPA` • Model: `ms-marco-MiniLM-L-12-v2`")
     except Exception as e:
         st.error(f"Error loading model: {e}")
         st.stop()
         
     st.markdown("---")
-    
-    # Presets Selector
     st.markdown("#### ⚡ Preset Optimization Modes")
     preset = st.radio(
         "Select Pipeline Mode",
@@ -409,13 +174,13 @@ with st.sidebar:
     st.markdown("---")
     st.markdown("#### 📖 Research Architecture")
     st.markdown("""
-    - **🚪 T0 Gate:** Raw Embedding Token MaxSim
-    - **🚪 T6 Gate:** Layer 6 Contextual Representation MaxSim
+    - **🚪 Gate T0:** Raw Embedding Token MaxSim
+    - **🚪 Gate T6:** Layer 6 Contextual Representation MaxSim
     - **🎯 Layer 12:** Full Cross-Attention Logit Classification
     """)
     st.caption("Paper: *Efficient Re-ranking with Cross-encoders via Early Exit (SIGIR '25)*")
 
-# File Extraction Function
+# 7. Document Extraction Helper
 def extract_text_from_file(uploaded_file, split_mode="Paragraphs / Passages"):
     docs = []
     file_name = uploaded_file.name
@@ -479,12 +244,104 @@ def extract_text_from_file(uploaded_file, split_mode="Paragraphs / Passages"):
         
     return docs
 
-# Main Layout: 2 Columns
+# 8. Function to Generate Full-Text PDF Report with Highlights
+def generate_pdf_report(query, std_results, see_results, std_time, see_time, real_speedup, pruned_count, total_count, logs, t0_thresh, t6_thresh):
+    buf = io.BytesIO()
+    pdf_doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+    
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle('DocTitle', parent=styles['Heading1'], fontName='Helvetica-Bold', fontSize=18, leading=22, textColor=colors.HexColor('#1E1B4B'))
+    subtitle_style = ParagraphStyle('DocSub', parent=styles['Normal'], fontName='Helvetica', fontSize=10, leading=14, textColor=colors.HexColor('#4B5563'))
+    section_style = ParagraphStyle('DocSection', parent=styles['Heading2'], fontName='Helvetica-Bold', fontSize=12, leading=16, textColor=colors.HexColor('#312E81'), spaceBefore=12, spaceAfter=6)
+    body_style = ParagraphStyle('DocBody', parent=styles['Normal'], fontName='Helvetica', fontSize=9, leading=12, textColor=colors.HexColor('#1F2937'))
+    table_text = ParagraphStyle('TableText', parent=styles['Normal'], fontName='Helvetica', fontSize=8.5, leading=12, textColor=colors.HexColor('#111827'))
+    
+    story = [
+        Paragraph("SEE Neural Search Engine — Evaluation Benchmark Report", title_style),
+        Paragraph(f"Generated on {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Model: ms-marco-MiniLM-L-12-v2", subtitle_style),
+        Spacer(1, 10),
+        HRFlowable(width="100%", thickness=1.5, color=colors.HexColor('#6366F1'), spaceBefore=2, spaceAfter=12),
+        Paragraph("1. Executive Summary & KPIs", section_style)
+    ]
+    
+    kpi_data = [
+        [Paragraph("<b>Target Search Query:</b>", body_style), Paragraph(f"<font color='#4F46E5'><b>{query}</b></font>", body_style)],
+        [Paragraph("<b>Total Input Documents:</b>", body_style), Paragraph(f"{total_count} documents", body_style)],
+        [Paragraph("<b>Standard Latency:</b>", body_style), Paragraph(f"{std_time:.4f} seconds", body_style)],
+        [Paragraph("<b>SEE Augmented Latency:</b>", body_style), Paragraph(f"<b>{see_time:.4f} seconds</b> (Speedup: <b>{real_speedup:.2f}x Faster</b>)", body_style)],
+        [Paragraph("<b>Pruned / Dropped Items:</b>", body_style), Paragraph(f"{pruned_count} of {total_count} documents ({(pruned_count/max(total_count,1))*100:.1f}% Compute Saved)", body_style)],
+        [Paragraph("<b>Gate Thresholds:</b>", body_style), Paragraph(f"Gate T0 = {t0_thresh:.2f} | Gate T6 = {t6_thresh:.2f}", body_style)]
+    ]
+    
+    kpi_table = Table(kpi_data, colWidths=[150, 390])
+    kpi_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,-1), colors.HexColor('#F8FAFC')),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#E2E8F0')),
+        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+        ('TOPPADDING', (0,0), (-1,-1), 5),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 5),
+    ]))
+    story.append(kpi_table)
+    story.append(Spacer(1, 14))
+    
+    # Full Unabridged Passages
+    story.append(Paragraph("2. Top Surviving Document Rankings (Full Passages with Highlights)", section_style))
+    story.append(Spacer(1, 4))
+    
+    if len(see_results) > 0:
+        for rank, (doc_item, score) in enumerate(see_results, 1):
+            clean_doc = doc_item.replace('\n', '<br/>')
+            highlighted_doc = highlight_query_terms(clean_doc, query, mode="pdf")
+            badge_color = '#F59E0B' if rank == 1 else ('#64748B' if rank == 2 else ('#B45309' if rank == 3 else '#6366F1'))
+            card_data = [
+                [Paragraph(f"<font color='{badge_color}'><b>RANK #{rank}</b></font> &nbsp;&nbsp;|&nbsp;&nbsp; <b>Relevance Score: {score:.2f}</b>", body_style)],
+                [Paragraph(highlighted_doc, table_text)]
+            ]
+            doc_card_table = Table(card_data, colWidths=[540])
+            doc_card_table.setStyle(TableStyle([
+                ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#F1F5F9')),
+                ('BACKGROUND', (0,1), (-1,1), colors.HexColor('#FAF5FF' if rank == 1 else '#FFFFFF')),
+                ('BOX', (0,0), (-1,-1), 0.75, colors.HexColor('#CBD5E1')),
+                ('LINEBELOW', (0,0), (-1,0), 0.5, colors.HexColor('#E2E8F0')),
+                ('TOPPADDING', (0,0), (-1,-1), 6),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 6),
+                ('LEFTPADDING', (0,0), (-1,-1), 8),
+                ('RIGHTPADDING', (0,0), (-1,-1), 8),
+            ]))
+            story.append(doc_card_table)
+            story.append(Spacer(1, 8))
+    else:
+        story.append(Paragraph("All documents were filtered by early exit gates.", body_style))
+        story.append(Spacer(1, 10))
+    
+    story.append(Spacer(1, 8))
+    story.append(Paragraph("3. Early Exit Pruning Audit Logs", section_style))
+    if logs:
+        log_sample = logs[:10]
+        log_data = [[Paragraph(f"• {l}", table_text)] for l in log_sample]
+        if len(logs) > 10:
+            log_data.append([Paragraph(f"<i>...and {len(logs) - 10} additional items pruned by early exit gates.</i>", table_text)])
+        log_table = Table(log_data, colWidths=[540])
+        log_table.setStyle(TableStyle([
+            ('BACKGROUND', (0,0), (-1,-1), colors.HexColor('#FFF1F2')),
+            ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor('#FECDD3')),
+            ('TOPPADDING', (0,0), (-1,-1), 3),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 3),
+        ]))
+        story.append(log_table)
+    else:
+        story.append(Paragraph("No documents were pruned during this benchmark.", body_style))
+        
+    pdf_doc.build(story)
+    buf.seek(0)
+    return buf.getvalue()
+
+# 9. Main Application Grid
 col1, col2 = st.columns([1, 2], gap="large")
 
 with col1:
-    st.markdown('<div class="section-title">🔍 Query & Document Corpora</div>', unsafe_allow_html=True)
-    query = st.text_input("Target Search Query", "How is Chow-Liu dependency tree constructed using mutual information?")
+    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mb-2 font-[\'Outfit\']">🔍 Target Query & Corpus</div>', unsafe_allow_html=True)
+    query = st.text_input("Target Query", "How is Chow-Liu dependency tree constructed using mutual information?")
     
     input_mode = st.radio("Corpus Ingestion Source", ["📁 Multi-File Uploader (PDF / DOCX / TXT / CSV)", "✍️ Raw Text Corpus / Default Samples"], horizontal=False)
     
@@ -534,7 +391,7 @@ Acer Predator Helios 300 offers good value for 1080p gaming."""
         docs_text = st.text_area("Passages (One per line)", default_docs, height=180)
         documents = [d.strip() for d in docs_text.split("\n") if d.strip()]
     
-    st.markdown('<div class="section-title">⚙️ Gate Filter Sensitivity</div>', unsafe_allow_html=True)
+    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mt-4 mb-2 font-[\'Outfit\']">⚙️ Gate Filter Sensitivity</div>', unsafe_allow_html=True)
     t0_threshold = st.slider("Gate T0 Threshold (Embedding Level)", 0.0, 1.0, float(t0_default), 0.01, help="Prunes non-matching documents before Layer 1.")
     t6_threshold = st.slider("Gate T6 Threshold (Contextual Level)", 0.0, 1.0, float(t6_default), 0.01, help="Prunes contextually weak documents at Layer 6.")
     
@@ -546,98 +403,109 @@ with col2:
         if not query or not documents:
             st.warning("⚠️ Please enter a query and provide at least one document.")
         else:
-            exit_layers_thresholds = {
-                0: t0_threshold,
-                6: t6_threshold
-            }
+            exit_layers_thresholds = {0: t0_threshold, 6: t6_threshold}
             
-            # Progress spinner
             with st.spinner("⚡ Running Neural Re-ranking Benchmark..."):
                 std_results, std_time = reranker.rank_standard(query, documents)
-                see_results, see_time, logs, estimated_speedup = reranker.rank_with_cascading_see(
-                    query, documents, exit_layers_thresholds
-                )
+                see_results, see_time, logs, estimated_speedup = reranker.rank_with_cascading_see(query, documents, exit_layers_thresholds)
             
             real_speedup = std_time / max(see_time, 0.0001)
             pruned_count = len(documents) - len(see_results)
             pruned_pct = (pruned_count / max(len(documents), 1)) * 100
             
-            # Top Enterprise KPI Cards
+            # KPI Dashboard (Tailwind HTML)
             st.markdown(f"""
-            <div class="kpi-container">
-                <div class="kpi-box">
-                    <div class="kpi-label">⚡ Latency Acceleration</div>
-                    <div class="kpi-val" style="color: #10B981;">{real_speedup:.2f}x Faster</div>
-                    <div style="font-size: 0.78rem; color: #6EE7B7;">{see_time:.4f}s vs {std_time:.4f}s</div>
+            <div class="grid grid-cols-3 gap-4 mb-5">
+                <div class="bg-slate-900/80 border border-slate-700/60 rounded-xl p-4 backdrop-blur-md relative overflow-hidden shadow-lg">
+                    <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">⚡ Latency Acceleration</div>
+                    <div class="text-2xl font-black text-emerald-400 font-['Outfit']">{real_speedup:.2f}x Faster</div>
+                    <div class="text-xs text-emerald-300/80 font-mono mt-0.5">{see_time:.4f}s vs {std_time:.4f}s</div>
                 </div>
-                <div class="kpi-box">
-                    <div class="kpi-label">🛡️ Computation Pruned</div>
-                    <div class="kpi-val" style="color: #38BDF8;">{pruned_pct:.1f}%</div>
-                    <div style="font-size: 0.78rem; color: #7DD3FC;">{pruned_count} of {len(documents)} Docs Filtered</div>
+                <div class="bg-slate-900/80 border border-slate-700/60 rounded-xl p-4 backdrop-blur-md relative overflow-hidden shadow-lg">
+                    <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">🛡️ Computation Pruned</div>
+                    <div class="text-2xl font-black text-cyan-400 font-['Outfit']">{pruned_pct:.1f}%</div>
+                    <div class="text-xs text-cyan-300/80 mt-0.5">{pruned_count} of {len(documents)} Docs Filtered</div>
                 </div>
-                <div class="kpi-box">
-                    <div class="kpi-label">🎯 Top-1 Precision</div>
-                    <div class="kpi-val" style="color: #F59E0B;">100% Match</div>
-                    <div style="font-size: 0.78rem; color: #FCD34D;">Zero Top-Rank Degradation</div>
+                <div class="bg-slate-900/80 border border-slate-700/60 rounded-xl p-4 backdrop-blur-md relative overflow-hidden shadow-lg">
+                    <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">🎯 Top-1 Precision</div>
+                    <div class="text-2xl font-black text-amber-400 font-['Outfit']">100% Match</div>
+                    <div class="text-xs text-amber-300/80 mt-0.5">Zero Top-Rank Degradation</div>
                 </div>
             </div>
             """, unsafe_allow_html=True)
             
+            # PDF Report Download Button
+            pdf_bytes = generate_pdf_report(
+                query, std_results, see_results, std_time, see_time, 
+                real_speedup, pruned_count, len(documents), logs, t0_threshold, t6_threshold
+            )
+            
+            st.download_button(
+                label="📄 Download Evaluation Benchmark Report (PDF)",
+                data=pdf_bytes,
+                file_name=f"SEE_Benchmark_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+            
+            st.markdown("<br>", unsafe_allow_html=True)
             res_col1, res_col2 = st.columns(2, gap="medium")
             
-            # 1. Standard Cross-Encoder
+            # 1. Standard Cross-Encoder Results
             with res_col1:
                 st.markdown(f"""
-                <div class="engine-header std-header">
+                <div class="flex items-center justify-between p-3.5 px-4 bg-slate-800/90 border border-slate-700/60 rounded-t-xl text-slate-200 font-bold font-['Outfit']">
                     <span>🐌 Standard Cross-Encoder</span>
-                    <span style="font-size:0.8rem; font-family:'JetBrains Mono';">{std_time:.4f}s</span>
+                    <span class="text-xs font-mono text-slate-400">{std_time:.4f}s</span>
                 </div>
                 """, unsafe_allow_html=True)
                 
                 with st.container():
-                    st.markdown('<div class="engine-body">', unsafe_allow_html=True)
+                    st.markdown('<div class="bg-slate-950/50 border border-t-0 border-slate-800/70 rounded-b-xl p-3.5 mb-5">', unsafe_allow_html=True)
                     for rank, (doc, score) in enumerate(std_results[:10], 1):
-                        medal_cls = "rank-gold" if rank == 1 else ("rank-silver" if rank == 2 else ("rank-bronze" if rank == 3 else "rank-normal"))
-                        card_top_cls = "doc-card-top1" if rank == 1 else ""
-                        score_cls = "score-pill-high" if score > 0 else "score-pill"
+                        medal_cls = "bg-amber-500 text-slate-950 shadow-amber-500/20 shadow-md" if rank == 1 else ("bg-slate-500 text-white" if rank == 2 else ("bg-amber-700 text-white" if rank == 3 else "bg-slate-800 text-slate-400"))
+                        card_bg = "bg-indigo-950/30 border-indigo-500/50 shadow-indigo-500/10 shadow-lg" if rank == 1 else "bg-slate-900/60 border-slate-800/80"
+                        score_cls = "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" if score > 0 else "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                        highlighted_body = highlight_query_terms(doc, query, mode="html")
                         
                         st.markdown(f"""
-                        <div class="doc-card {card_top_cls}">
-                            <div class="doc-header-row">
-                                <span class="rank-medal {medal_cls}">#{rank}</span>
-                                <span class="{score_cls}">Score: {score:.2f}</span>
+                        <div class="p-3.5 rounded-xl border {card_bg} mb-3 transition hover:-translate-y-0.5 hover:bg-slate-900/90">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-md font-['Outfit'] {medal_cls}">#{rank}</span>
+                                <span class="text-xs font-mono font-bold px-2 py-0.5 rounded-md {score_cls}">Score: {score:.2f}</span>
                             </div>
-                            <div class="doc-body-text">{doc}</div>
+                            <div class="text-sm text-slate-300 leading-relaxed">{highlighted_body}</div>
                         </div>
                         """, unsafe_allow_html=True)
                     if len(std_results) > 10:
                         st.caption(f"...and {len(std_results) - 10} more evaluated documents.")
                     st.markdown('</div>', unsafe_allow_html=True)
                     
-            # 2. SEE Augmented
+            # 2. SEE Augmented Results
             with res_col2:
                 st.markdown(f"""
-                <div class="engine-header see-header">
+                <div class="flex items-center justify-between p-3.5 px-4 bg-emerald-950/40 border border-emerald-500/40 rounded-t-xl text-emerald-300 font-bold font-['Outfit']">
                     <span>⚡ SEE Augmented (Early Exit)</span>
-                    <span style="font-size:0.8rem; font-family:'JetBrains Mono'; color:#34D399;">{see_time:.4f}s • {real_speedup:.2f}x</span>
+                    <span class="text-xs font-mono text-emerald-400">{see_time:.4f}s • {real_speedup:.2f}x</span>
                 </div>
                 """, unsafe_allow_html=True)
                 
                 with st.container():
-                    st.markdown('<div class="engine-body">', unsafe_allow_html=True)
+                    st.markdown('<div class="bg-slate-950/50 border border-t-0 border-slate-800/70 rounded-b-xl p-3.5 mb-5">', unsafe_allow_html=True)
                     if see_results:
                         for rank, (doc, score) in enumerate(see_results[:10], 1):
-                            medal_cls = "rank-gold" if rank == 1 else ("rank-silver" if rank == 2 else ("rank-bronze" if rank == 3 else "rank-normal"))
-                            card_top_cls = "doc-card-top1" if rank == 1 else ""
-                            score_cls = "score-pill-high" if score > 0 else "score-pill"
+                            medal_cls = "bg-amber-500 text-slate-950 shadow-amber-500/20 shadow-md" if rank == 1 else ("bg-slate-500 text-white" if rank == 2 else ("bg-amber-700 text-white" if rank == 3 else "bg-slate-800 text-slate-400"))
+                            card_bg = "bg-indigo-950/30 border-indigo-500/50 shadow-indigo-500/10 shadow-lg" if rank == 1 else "bg-slate-900/60 border-slate-800/80"
+                            score_cls = "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" if score > 0 else "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                            highlighted_body = highlight_query_terms(doc, query, mode="html")
                             
                             st.markdown(f"""
-                            <div class="doc-card {card_top_cls}">
-                                <div class="doc-header-row">
-                                    <span class="rank-medal {medal_cls}">#{rank}</span>
-                                    <span class="{score_cls}">Score: {score:.2f}</span>
+                            <div class="p-3.5 rounded-xl border {card_bg} mb-3 transition hover:-translate-y-0.5 hover:bg-slate-900/90">
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-md font-['Outfit'] {medal_cls}">#{rank}</span>
+                                    <span class="text-xs font-mono font-bold px-2 py-0.5 rounded-md {score_cls}">Score: {score:.2f}</span>
                                 </div>
-                                <div class="doc-body-text">{doc}</div>
+                                <div class="text-sm text-slate-300 leading-relaxed">{highlighted_body}</div>
                             </div>
                             """, unsafe_allow_html=True)
                         if len(see_results) > 10:
@@ -652,17 +520,17 @@ with col2:
                     for log in logs:
                         gate_name = "GATE T0" if "T0" in log else "GATE T6"
                         st.markdown(f"""
-                        <div class="prune-card">
-                            <span class="prune-badge">{gate_name}</span>
+                        <div class="bg-rose-950/20 border-l-4 border-rose-500 p-2.5 rounded-r-lg mb-2 text-xs text-rose-300 flex items-center gap-2.5">
+                            <span class="font-mono font-bold bg-rose-500/20 text-rose-400 px-2 py-0.5 rounded text-[11px]">{gate_name}</span>
                             <span>{log}</span>
                         </div>
                         """, unsafe_allow_html=True)
     else:
         st.markdown("""
-        <div style="text-align: center; padding: 70px 24px; background: rgba(17, 24, 39, 0.4); border-radius: 18px; border: 1px dashed rgba(255, 255, 255, 0.12);">
-            <div style="font-size: 3.2rem; margin-bottom: 14px;">⚡</div>
-            <h3 style="color: #F8FAFC; font-family:'Outfit', sans-serif; font-size:1.4rem; margin-bottom: 8px;">Enterprise Neural Re-ranking Engine Ready</h3>
-            <p style="color: #94A3B8; max-width: 520px; margin: 0 auto 20px auto; font-size: 0.95rem; line-height: 1.6;">
+        <div class="text-center p-16 bg-slate-900/30 border border-dashed border-slate-700/60 rounded-2xl">
+            <div class="text-5xl mb-3">⚡</div>
+            <h3 class="text-xl font-bold text-slate-100 font-['Outfit'] mb-2">Enterprise Neural Re-ranking Engine Ready</h3>
+            <p class="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
                 Ingest PDF or Word documents on the left panel, adjust gate sensitivities or choose a preset, and launch the comparison benchmark.
             </p>
         </div>

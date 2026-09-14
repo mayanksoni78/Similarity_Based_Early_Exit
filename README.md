@@ -20,6 +20,7 @@ This project implements **Cascading Early Exits (SEE)**:
 
 - ⚡ **Real-Time Model Comparison:** Side-by-side performance & latency comparison between the **Standard 12-Layer Cross-Encoder** vs. the **SEE-Augmented Pipeline**.
 - 📁 **Multi-Format Document Uploads:** Upload multiple files at once (**PDF, DOCX, TXT, CSV, Markdown**).
+- 📄 **Automated PDF Benchmark Export:** One-click download of professional, publication-ready PDF evaluation reports.
 - 🧩 **Flexible Document Splitting:**
   - *Passages / Paragraphs:* Automatically splits large documents & PDFs into searchable chunks.
   - *Whole File as 1 Document:* Perfect for ranking multiple resumes, articles, or essays.
@@ -65,7 +66,6 @@ Open your terminal or command prompt:
 git clone https://github.com/your-username/AI_Project.git
 cd AI_Project
 ```
-*(Or simply navigate to the folder `C:\Users\mayan\OneDrive\Desktop\AI_Paper\AI_Project`)*
 
 ---
 
