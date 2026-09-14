@@ -3,3 +3,5 @@ transformers
 sentence-transformers
 streamlit
 numpy
+pypdf
+python-docx
