@@ -78,8 +78,7 @@ def generate_pdf_report(
     
     if len(see_results) > 0:
         for rank, (doc_item, score) in enumerate(see_results, 1):
-            clean_doc = doc_item.replace('\n', '<br/>')
-            highlighted_doc = highlight_query_terms(clean_doc, query, mode="pdf")
+            highlighted_doc = highlight_query_terms(doc_item, query, mode="pdf")
             badge_color = '#F59E0B' if rank == 1 else ('#64748B' if rank == 2 else ('#B45309' if rank == 3 else '#6366F1'))
             card_data = [
                 [Paragraph(f"<font color='{badge_color}'><b>RANK #{rank}</b></font> &nbsp;&nbsp;|&nbsp;&nbsp; <b>Relevance Score: {score:.2f}</b>", body_style)],

@@ -19,18 +19,25 @@ def _get_compiled_pattern(query: str):
 
 def highlight_query_terms(text: str, query: str, mode: str = "html") -> str:
     """
-    Highlights search query terms in document text using cached compiled regex patterns.
+    Highlights search query terms in document text.
+    Handles HTML and ReportLab PDF XML formatting cleanly without escaping <br/> tags.
     """
     pattern = _get_compiled_pattern(query)
-    if not pattern:
-        return text
-        
+    
     if mode == "html":
+        if not pattern:
+            return text
         return pattern.sub(
             r'<mark class="bg-indigo-500/30 text-indigo-300 font-bold px-1.5 py-0.5 rounded border border-indigo-500/40">\1</mark>',
             text
         )
     elif mode == "pdf":
+        # 1. Escape XML characters in raw text FIRST
         safe_text = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-        return pattern.sub(r'<font color="#4F46E5"><b>\1</b></font>', safe_text)
+        # 2. Highlight matching keywords
+        if pattern:
+            safe_text = pattern.sub(r'<font color="#4F46E5"><b>\1</b></font>', safe_text)
+        # 3. Convert newlines to ReportLab <br/> tags AFTER escaping XML
+        return safe_text.replace('\n', '<br/>')
+        
     return text
