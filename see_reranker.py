@@ -57,7 +57,7 @@ class SEEReranker:
         return sims
 
     def rank_standard(self, query, documents, batch_size=32):
-        """Standard full 12-layer Cross-Encoder Ranking."""
+        """Standard full 12-layer Cross-Encoder Ranking with batching."""
         start_time = time.time()
         scores = []
         
@@ -81,107 +81,102 @@ class SEEReranker:
 
     def rank_with_cascading_see(self, query, documents, exit_layers_thresholds, batch_size=32):
         """
-        Ultra-Fast Cascading Early Exit Pipeline:
-        1. Fast Tokenization (max_length=256).
-        2. T0 Filter on Raw Embeddings.
-        3. Runs Transformer ONLY on surviving documents.
+        Batched Cascading Early Exit Pipeline for large document datasets:
+        1. Batched T0 Filter on Raw Embeddings (Layer 0).
+        2. Batched Transformer Execution & T6 Filter ONLY on survivors.
         """
         start_time = time.time()
         logs = []
-        surviving_indices = list(range(len(documents)))
         total_layers_processed = 0
         
-        # Step 1: Tokenize all pairs
-        pairs = [[query, doc[:500]] for doc in documents]
-        inputs = self.tokenizer(
-            pairs, padding=True, truncation=True, max_length=256, return_tensors="pt"
-        ).to(self.device)
-        
+        t0_threshold = exit_layers_thresholds.get(0, 0.0)
+        t6_threshold = exit_layers_thresholds.get(6, 0.0)
+
+        # Step 1: Batched T0 Embeddings Filter
+        t0_survivors = []
         with torch.inference_mode():
-            # Step 2: Ultra-Fast T0 Embeddings Gate
-            token_type_ids = inputs.get("token_type_ids", None)
-            curr_hidden = self.model.bert.embeddings(inputs["input_ids"], token_type_ids=token_type_ids)
-            total_layers_processed += len(documents)
-            
-            if 0 in exit_layers_thresholds:
-                threshold = exit_layers_thresholds[0]
-                sims = self._compute_maxsim(curr_hidden, inputs["input_ids"], inputs["attention_mask"])
+            for i in range(0, len(documents), batch_size):
+                batch_indices = list(range(i, min(i + batch_size, len(documents))))
+                batch_docs = [documents[idx][:500] for idx in batch_indices]
+                batch_pairs = [[query, doc] for doc in batch_docs]
                 
-                if sims:
-                    min_s, max_s = min(sims), max(sims)
-                    if max_s > min_s:
-                        sims_norm = [(s - min_s) / (max_s - min_s) for s in sims]
+                inputs = self.tokenizer(
+                    batch_pairs, padding=True, truncation=True, max_length=256, return_tensors="pt"
+                ).to(self.device)
+                
+                token_type_ids = inputs.get("token_type_ids", None)
+                curr_hidden = self.model.bert.embeddings(inputs["input_ids"], token_type_ids=token_type_ids)
+                total_layers_processed += len(batch_docs)
+                
+                if 0 in exit_layers_thresholds:
+                    sims = self._compute_maxsim(curr_hidden, inputs["input_ids"], inputs["attention_mask"])
+                    if sims:
+                        min_s, max_s = min(sims), max(sims)
+                        sims_norm = [(s - min_s) / (max_s - min_s) if max_s > min_s else 1.0 for s in sims]
                     else:
-                        sims_norm = [1.0 for _ in sims]
-                else:
-                    sims_norm = []
-                    
-                passed = []
-                for local_idx, sim in enumerate(sims_norm):
-                    global_idx = surviving_indices[local_idx]
-                    if sim >= threshold:
-                        passed.append(global_idx)
-                    else:
-                        logs.append(f"Dropped at T0: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {threshold})")
+                        sims_norm = [1.0] * len(batch_docs)
                         
-                surviving_indices = passed
-                
-            if not surviving_indices:
+                    for local_idx, sim in enumerate(sims_norm):
+                        global_idx = batch_indices[local_idx]
+                        if sim >= t0_threshold:
+                            t0_survivors.append(global_idx)
+                        else:
+                            logs.append(f"Dropped at T0: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t0_threshold})")
+                else:
+                    t0_survivors.extend(batch_indices)
+
+            if not t0_survivors:
                 end_time = time.time()
                 return [], end_time - start_time, logs, len(documents) * 13 / max(total_layers_processed, 1)
-                
-            # Step 3: Run Transformer ONLY on surviving documents
-            surviving_docs = [documents[i] for i in surviving_indices]
-            surv_pairs = [[query, doc[:500]] for doc in surviving_docs]
-            surv_inputs = self.tokenizer(
-                surv_pairs, padding=True, truncation=True, max_length=256, return_tensors="pt"
-            ).to(self.device)
+
+            # Step 2: Batched Transformer Execution & T6 Filter on Survivors
+            final_survivors = []
+            final_scores = []
             
-            outputs = self.model(**surv_inputs, output_hidden_states=True)
-            all_hidden_states = outputs.hidden_states
-            final_scores = outputs.logits.squeeze(-1).tolist()
-            if isinstance(final_scores, float):
-                final_scores = [final_scores]
+            for i in range(0, len(t0_survivors), batch_size):
+                batch_surv_indices = t0_survivors[i:i + batch_size]
+                batch_docs = [documents[idx][:500] for idx in batch_surv_indices]
+                batch_pairs = [[query, doc] for doc in batch_docs]
                 
-            total_layers_processed += len(surviving_indices) * 12
-            
-            # Step 4: T6 Filter Gate on Survivors
-            if 6 in exit_layers_thresholds:
-                threshold = exit_layers_thresholds[6]
-                layer6_hidden = all_hidden_states[6]
-                layer6_ids = surv_inputs["input_ids"]
+                surv_inputs = self.tokenizer(
+                    batch_pairs, padding=True, truncation=True, max_length=256, return_tensors="pt"
+                ).to(self.device)
                 
-                sims = self._compute_maxsim(layer6_hidden, layer6_ids, surv_inputs["attention_mask"])
-                if sims:
-                    min_s, max_s = min(sims), max(sims)
-                    if max_s > min_s:
-                        sims_norm = [(s - min_s) / (max_s - min_s) for s in sims]
-                    else:
-                        sims_norm = [1.0 for _ in sims]
-                else:
-                    sims_norm = []
+                outputs = self.model(**surv_inputs, output_hidden_states=True)
+                all_hidden_states = outputs.hidden_states
+                batch_final_scores = outputs.logits.squeeze(-1).tolist()
+                if isinstance(batch_final_scores, float):
+                    batch_final_scores = [batch_final_scores]
                     
-                t6_passed = []
-                t6_scores = []
-                for local_idx, sim in enumerate(sims_norm):
-                    global_idx = surviving_indices[local_idx]
-                    if sim >= threshold:
-                        t6_passed.append(global_idx)
-                        t6_scores.append(final_scores[local_idx])
-                    else:
-                        logs.append(f"Dropped at T6: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {threshold})")
-                        
-                surviving_indices = t6_passed
-                final_scores = t6_scores
+                total_layers_processed += len(batch_docs) * 12
                 
+                if 6 in exit_layers_thresholds:
+                    layer6_hidden = all_hidden_states[6]
+                    layer6_ids = surv_inputs["input_ids"]
+                    sims = self._compute_maxsim(layer6_hidden, layer6_ids, surv_inputs["attention_mask"])
+                    if sims:
+                        min_s, max_s = min(sims), max(sims)
+                        sims_norm = [(s - min_s) / (max_s - min_s) if max_s > min_s else 1.0 for s in sims]
+                    else:
+                        sims_norm = [1.0] * len(batch_docs)
+                        
+                    for local_idx, sim in enumerate(sims_norm):
+                        global_idx = batch_surv_indices[local_idx]
+                        if sim >= t6_threshold:
+                            final_survivors.append(global_idx)
+                            final_scores.append(batch_final_scores[local_idx])
+                        else:
+                            logs.append(f"Dropped at T6: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t6_threshold})")
+                else:
+                    final_survivors.extend(batch_surv_indices)
+                    final_scores.extend(batch_final_scores)
+
         end_time = time.time()
+        
+        results = [(documents[idx], score) for idx, score in zip(final_survivors, final_scores)]
+        results = sorted(results, key=lambda x: x[1], reverse=True)
         
         total_possible_layers = len(documents) * 13
         estimated_speedup = total_possible_layers / max(total_layers_processed, 1)
         
-        results = []
-        for i, global_idx in enumerate(surviving_indices):
-            results.append((documents[global_idx], final_scores[i]))
-            
-        results = sorted(results, key=lambda x: x[1], reverse=True)
         return results, end_time - start_time, logs, estimated_speedup

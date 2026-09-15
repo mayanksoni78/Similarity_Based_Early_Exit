@@ -15,12 +15,12 @@ def generate_pdf_report(
 ):
     """
     Generates a full-text PDF Evaluation Benchmark Report with query highlighting.
-    
-    Returns:
-        bytes: Raw PDF file bytes.
+    Safe against ReportLab LayoutError on large multi-page documents.
     """
     buf = io.BytesIO()
-    pdf_doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+    pdf_doc = SimpleDocTemplate(
+        buf, pagesize=letter, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36
+    )
     
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -52,8 +52,10 @@ def generate_pdf_report(
         Paragraph("1. Executive Summary & KPIs", section_style)
     ]
     
+    # Truncate long query for display in summary table
+    safe_query = query[:120] + ("..." if len(query) > 120 else "")
     kpi_data = [
-        [Paragraph("<b>Target Search Query:</b>", body_style), Paragraph(f"<font color='#4F46E5'><b>{query}</b></font>", body_style)],
+        [Paragraph("<b>Target Search Query:</b>", body_style), Paragraph(f"<font color='#4F46E5'><b>{safe_query}</b></font>", body_style)],
         [Paragraph("<b>Total Input Documents:</b>", body_style), Paragraph(f"{total_count} documents", body_style)],
         [Paragraph("<b>Standard Latency:</b>", body_style), Paragraph(f"{std_time:.4f} seconds", body_style)],
         [Paragraph("<b>SEE Augmented Latency:</b>", body_style), Paragraph(f"<b>{see_time:.4f} seconds</b> (Speedup: <b>{real_speedup:.2f}x Faster</b>)", body_style)],
@@ -72,13 +74,17 @@ def generate_pdf_report(
     story.append(kpi_table)
     story.append(Spacer(1, 14))
     
-    # Full Unabridged Passages
-    story.append(Paragraph("2. Top Surviving Document Rankings (Full Passages with Highlights)", section_style))
+    # Top Surviving Document Rankings (Top 20 items max to prevent overflow)
+    story.append(Paragraph("2. Top Surviving Document Rankings (Passages with Highlights)", section_style))
     story.append(Spacer(1, 4))
     
-    if len(see_results) > 0:
-        for rank, (doc_item, score) in enumerate(see_results, 1):
-            highlighted_doc = highlight_query_terms(doc_item, query, mode="pdf")
+    top_results = see_results[:20]
+    if len(top_results) > 0:
+        for rank, (doc_item, score) in enumerate(top_results, 1):
+            # Truncate single passage to max 900 characters to fit safely within page table frames
+            truncated_passage = doc_item[:900] + (" ... [truncated for PDF]" if len(doc_item) > 900 else "")
+            highlighted_doc = highlight_query_terms(truncated_passage, query, mode="pdf")
+            
             badge_color = '#F59E0B' if rank == 1 else ('#64748B' if rank == 2 else ('#B45309' if rank == 3 else '#6366F1'))
             card_data = [
                 [Paragraph(f"<font color='{badge_color}'><b>RANK #{rank}</b></font> &nbsp;&nbsp;|&nbsp;&nbsp; <b>Relevance Score: {score:.2f}</b>", body_style)],
@@ -90,13 +96,13 @@ def generate_pdf_report(
                 ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#FAF5FF' if rank == 1 else '#FFFFFF')),
                 ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#CBD5E1')),
                 ('LINEBELOW', (0, 0), (-1, 0), 0.5, colors.HexColor('#E2E8F0')),
-                ('TOPPADDING', (0, 0), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
                 ('LEFTPADDING', (0, 0), (-1, -1), 8),
                 ('RIGHTPADDING', (0, 0), (-1, -1), 8),
             ]))
             story.append(doc_card_table)
-            story.append(Spacer(1, 8))
+            story.append(Spacer(1, 6))
     else:
         story.append(Paragraph("All documents were filtered by early exit gates.", body_style))
         story.append(Spacer(1, 10))
@@ -104,10 +110,10 @@ def generate_pdf_report(
     story.append(Spacer(1, 8))
     story.append(Paragraph("3. Early Exit Pruning Audit Logs", section_style))
     if logs:
-        log_sample = logs[:10]
+        log_sample = logs[:15]
         log_data = [[Paragraph(f"• {l}", table_text)] for l in log_sample]
-        if len(logs) > 10:
-            log_data.append([Paragraph(f"<i>...and {len(logs) - 10} additional items pruned by early exit gates.</i>", table_text)])
+        if len(logs) > 15:
+            log_data.append([Paragraph(f"<i>...and {len(logs) - 15} additional items pruned by early exit gates.</i>", table_text)])
         log_table = Table(log_data, colWidths=[540])
         log_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FFF1F2')),
