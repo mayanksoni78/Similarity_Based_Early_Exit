@@ -27,6 +27,7 @@ def extract_text_from_file(uploaded_file, split_mode="Paragraphs / Passages"):
                 docs.extend(paras)
             
         elif lower_name.endswith(".pdf"):
+            # pyrefly: ignore [missing-import]
             import pymupdf  # Fast C++ PyMuPDF engine
             file_bytes = uploaded_file.read()
             doc = pymupdf.open(stream=file_bytes, filetype="pdf")

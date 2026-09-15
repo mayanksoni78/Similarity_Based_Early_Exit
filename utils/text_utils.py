@@ -8,6 +8,22 @@ STOPWORDS = {
     "also", "about", "given", "the", "and", "for", "are"
 }
 
+def clean_latex_and_artifacts(text: str) -> str:
+    """
+    Cleans raw LaTeX math delimiters ($QP = y$ -> QP = y) and PDF/notebook extraction artifacts.
+    """
+    if not text:
+        return text
+    # 1. Strip $$ ... $$ block math delimiters
+    text = re.sub(r'\$\$\s*(.*?)\s*\$\$', r'\1', text)
+    # 2. Strip $ ... $ inline math delimiters
+    text = re.sub(r'\$\s*(.*?)\s*\$', r'\1', text)
+    # 3. Clean up \text{...} LaTeX wrappers
+    text = re.sub(r'\\text\{([^}]+)\}', r'\1', text)
+    # 4. Clean up excess tabs and spaces
+    text = re.sub(r'[ \t]+', ' ', text)
+    return text.strip()
+
 @lru_cache(maxsize=256)
 def _get_compiled_pattern(query: str):
     raw_words = re.findall(r'\b[a-zA-Z0-9_\-]+\b', query)
