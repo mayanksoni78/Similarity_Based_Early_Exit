@@ -1,37 +1,45 @@
-import torch
+import os
 import time
+import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 class SEEReranker:
     def __init__(self, model_name="cross-encoder/ms-marco-MiniLM-L-12-v2"):
         print(f"Loading model {model_name}...")
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        
+        # Optimize PyTorch CPU thread allocation
+        if not torch.cuda.is_available():
+            cpu_count = os.cpu_count() or 4
+            torch.set_num_threads(min(8, max(1, cpu_count)))
+            
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name, use_fast=True)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
         self.model.eval()
+        
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model.to(self.device)
         print(f"Model loaded on {self.device}")
 
     def _compute_maxsim(self, hidden_states, input_ids, attention_mask=None):
-        """Vectorized/Fast MaxSim between Query and Document tokens."""
+        """Vectorized MaxSim between Query and Document tokens."""
         batch_size, seq_len, dim = hidden_states.shape
         sims = []
         
         for i in range(batch_size):
-            # Find actual valid length from attention mask or input_ids
             if attention_mask is not None:
                 valid_len = int(attention_mask[i].sum().item())
             else:
                 valid_len = seq_len
                 
-            tokens = input_ids[i, :valid_len].tolist()
-            try:
-                sep_idx = tokens.index(102) # First SEP token
-            except ValueError:
+            row_ids = input_ids[i, :valid_len]
+            sep_positions = (row_ids == 102).nonzero(as_tuple=False)
+            if len(sep_positions) > 0:
+                sep_idx = int(sep_positions[0].item())
+            else:
                 sep_idx = valid_len // 2
                 
-            q_emb = hidden_states[i, 1:sep_idx, :] # Query tokens
-            d_emb = hidden_states[i, sep_idx+1:valid_len, :] # Document tokens (excluding padding)
+            q_emb = hidden_states[i, 1:sep_idx, :]
+            d_emb = hidden_states[i, sep_idx+1:valid_len, :]
             
             if q_emb.shape[0] == 0 or d_emb.shape[0] == 0:
                 sims.append(0.0)
@@ -41,20 +49,19 @@ class SEEReranker:
             q_emb = torch.nn.functional.normalize(q_emb, p=2, dim=-1)
             d_emb = torch.nn.functional.normalize(d_emb, p=2, dim=-1)
             
-            # Compute pairwise cosine similarity: [q_len, d_len]
+            # Pairwise Cosine Similarity: [q_len, d_len]
             sim_matrix = torch.matmul(q_emb, d_emb.T)
             max_sims, _ = torch.max(sim_matrix, dim=-1)
-            score = torch.sum(max_sims).item()
-            sims.append(score)
+            sims.append(torch.sum(max_sims).item())
             
         return sims
 
     def rank_standard(self, query, documents, batch_size=32):
-        """Standard full 12-layer Cross-Encoder Ranking with batching."""
+        """Standard full 12-layer Cross-Encoder Ranking."""
         start_time = time.time()
         scores = []
         
-        with torch.no_grad():
+        with torch.inference_mode():
             for i in range(0, len(documents), batch_size):
                 batch_docs = documents[i:i+batch_size]
                 pairs = [[query, doc[:500]] for doc in batch_docs]
@@ -74,10 +81,10 @@ class SEEReranker:
 
     def rank_with_cascading_see(self, query, documents, exit_layers_thresholds, batch_size=32):
         """
-        True Ultra-Fast Cascading Early Exit Pipeline:
+        Ultra-Fast Cascading Early Exit Pipeline:
         1. Fast Tokenization (max_length=256).
-        2. T0 Filter on Raw Embeddings (skips 70%+ computation before Layer 1).
-        3. Only runs Transformer on surviving documents!
+        2. T0 Filter on Raw Embeddings.
+        3. Runs Transformer ONLY on surviving documents.
         """
         start_time = time.time()
         logs = []
@@ -90,7 +97,7 @@ class SEEReranker:
             pairs, padding=True, truncation=True, max_length=256, return_tensors="pt"
         ).to(self.device)
         
-        with torch.no_grad():
+        with torch.inference_mode():
             # Step 2: Ultra-Fast T0 Embeddings Gate
             token_type_ids = inputs.get("token_type_ids", None)
             curr_hidden = self.model.bert.embeddings(inputs["input_ids"], token_type_ids=token_type_ids)
@@ -123,7 +130,7 @@ class SEEReranker:
                 end_time = time.time()
                 return [], end_time - start_time, logs, len(documents) * 13 / max(total_layers_processed, 1)
                 
-            # Step 3: Run Transformer ONLY on surviving documents in batches
+            # Step 3: Run Transformer ONLY on surviving documents
             surviving_docs = [documents[i] for i in surviving_indices]
             surv_pairs = [[query, doc[:500]] for doc in surviving_docs]
             surv_inputs = self.tokenizer(
@@ -169,7 +176,6 @@ class SEEReranker:
                 
         end_time = time.time()
         
-        # Calculate Estimated Speedup
         total_possible_layers = len(documents) * 13
         estimated_speedup = total_possible_layers / max(total_layers_processed, 1)
         

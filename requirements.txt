@@ -3,6 +3,6 @@ transformers
 sentence-transformers
 streamlit
 numpy
-pypdf
+pymupdf4llm
 python-docx
 reportlab
