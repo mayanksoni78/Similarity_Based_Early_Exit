@@ -21,7 +21,10 @@ class SEEReranker:
         print(f"Model loaded on {self.device}")
 
     def _compute_maxsim(self, hidden_states, input_ids, attention_mask=None):
-        """Vectorized MaxSim between Query and Document tokens."""
+        """
+        Computes absolute Average Token MaxSim between Query and Document.
+        Returns similarity score in range [0.0, 1.0].
+        """
         batch_size, seq_len, dim = hidden_states.shape
         sims = []
         
@@ -52,7 +55,12 @@ class SEEReranker:
             # Pairwise Cosine Similarity: [q_len, d_len]
             sim_matrix = torch.matmul(q_emb, d_emb.T)
             max_sims, _ = torch.max(sim_matrix, dim=-1)
-            sims.append(torch.sum(max_sims).item())
+            
+            # Absolute Query Token Match Ratio (0.0 to 1.0 scale)
+            avg_sim = torch.mean(max_sims).item()
+            # Soft clamp between 0.0 and 1.0
+            avg_sim = max(0.0, min(1.0, avg_sim))
+            sims.append(avg_sim)
             
         return sims
 
@@ -81,18 +89,19 @@ class SEEReranker:
 
     def rank_with_cascading_see(self, query, documents, exit_layers_thresholds, batch_size=32):
         """
-        Batched Cascading Early Exit Pipeline for large document datasets:
-        1. Batched T0 Filter on Raw Embeddings (Layer 0).
-        2. Batched Transformer Execution & T6 Filter ONLY on survivors.
+        True Cascading Early Exit Pipeline with Absolute Thresholding:
+        1. Fast Gate T0 Token Embedding Filter (Layer 0).
+        2. Transformer Execution ONLY on surviving candidate documents.
+        3. Gate T6 Contextual Filter (Layer 6).
         """
         start_time = time.time()
         logs = []
         total_layers_processed = 0
         
-        t0_threshold = exit_layers_thresholds.get(0, 0.0)
-        t6_threshold = exit_layers_thresholds.get(6, 0.0)
+        t0_threshold = exit_layers_thresholds.get(0, 0.20)
+        t6_threshold = exit_layers_thresholds.get(6, 0.25)
 
-        # Step 1: Batched T0 Embeddings Filter
+        # Step 1: Batched T0 Embeddings Filter (Layer 0)
         t0_survivors = []
         with torch.inference_mode():
             for i in range(0, len(documents), batch_size):
@@ -110,18 +119,12 @@ class SEEReranker:
                 
                 if 0 in exit_layers_thresholds:
                     sims = self._compute_maxsim(curr_hidden, inputs["input_ids"], inputs["attention_mask"])
-                    if sims:
-                        min_s, max_s = min(sims), max(sims)
-                        sims_norm = [(s - min_s) / (max_s - min_s) if max_s > min_s else 1.0 for s in sims]
-                    else:
-                        sims_norm = [1.0] * len(batch_docs)
-                        
-                    for local_idx, sim in enumerate(sims_norm):
+                    for local_idx, sim in enumerate(sims):
                         global_idx = batch_indices[local_idx]
                         if sim >= t0_threshold:
                             t0_survivors.append(global_idx)
                         else:
-                            logs.append(f"Dropped at T0: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t0_threshold})")
+                            logs.append(f"Dropped at T0: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t0_threshold:.2f})")
                 else:
                     t0_survivors.extend(batch_indices)
 
@@ -129,7 +132,7 @@ class SEEReranker:
                 end_time = time.time()
                 return [], end_time - start_time, logs, len(documents) * 13 / max(total_layers_processed, 1)
 
-            # Step 2: Batched Transformer Execution & T6 Filter on Survivors
+            # Step 2: Batched Transformer Execution & T6 Filter ONLY on Survivors
             final_survivors = []
             final_scores = []
             
@@ -154,19 +157,14 @@ class SEEReranker:
                     layer6_hidden = all_hidden_states[6]
                     layer6_ids = surv_inputs["input_ids"]
                     sims = self._compute_maxsim(layer6_hidden, layer6_ids, surv_inputs["attention_mask"])
-                    if sims:
-                        min_s, max_s = min(sims), max(sims)
-                        sims_norm = [(s - min_s) / (max_s - min_s) if max_s > min_s else 1.0 for s in sims]
-                    else:
-                        sims_norm = [1.0] * len(batch_docs)
-                        
-                    for local_idx, sim in enumerate(sims_norm):
+                    
+                    for local_idx, sim in enumerate(sims):
                         global_idx = batch_surv_indices[local_idx]
                         if sim >= t6_threshold:
                             final_survivors.append(global_idx)
                             final_scores.append(batch_final_scores[local_idx])
                         else:
-                            logs.append(f"Dropped at T6: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t6_threshold})")
+                            logs.append(f"Dropped at T6: Doc '{documents[global_idx][:35]}...' (Score: {sim:.2f} < {t6_threshold:.2f})")
                 else:
                     final_survivors.extend(batch_surv_indices)
                     final_scores.extend(batch_final_scores)
