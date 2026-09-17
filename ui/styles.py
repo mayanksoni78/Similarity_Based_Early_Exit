@@ -28,9 +28,15 @@ def apply_custom_css():
 
     /* Hide Streamlit Chrome & Headers */
     .stDeployButton, [data-testid="stToolbar"], [data-testid="stDecoration"], 
-    [data-testid="stStatusWidget"], #MainMenu, header, footer {
+    [data-testid="stStatusWidget"], [data-testid="stHeader"], [data-testid="stAppHeader"],
+    #MainMenu, header, footer, .viewerBadge_container__16g3m, 
+    button[title="View app in fullscreen"], [data-testid="stElementToolbar"] {
         display: none !important;
         visibility: hidden !important;
+        height: 0px !important;
+        margin: 0px !important;
+        padding: 0px !important;
+        overflow: hidden !important;
     }
 
     /* Completely Disable Streamlit Blur & Fade Transitions During Reruns/Clicks */

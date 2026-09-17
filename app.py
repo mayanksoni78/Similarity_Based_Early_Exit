@@ -1,7 +1,7 @@
 from datetime import datetime
 import streamlit as st
 
-# Enterprise SEE Neural Reranker - v3.6 (PDF Unicode Font Cleaning)
+# Enterprise SEE Neural Reranker - v3.9 (Cached PDF Ingestion & 20ms Prefiltration)
 from see_reranker import SEEReranker
 from ui.styles import (
     apply_custom_css,
