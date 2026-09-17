@@ -8,21 +8,68 @@ STOPWORDS = {
     "also", "about", "given", "the", "and", "for", "are"
 }
 
-def clean_latex_and_artifacts(text: str) -> str:
+def split_doc_metadata(doc_str: str):
     """
-    Cleans raw LaTeX math delimiters ($QP = y$ -> QP = y) and PDF/notebook extraction artifacts.
+    Splits document string into (source_filename, page_info, clean_body_text).
+    Example: '[Efficient_Reranking.pdf p.3] Efficient Re-ranking with Cross-encoders...'
+    Returns: ('Efficient_Reranking.pdf', 'Page 3', 'Efficient Re-ranking with Cross-encoders...')
+    """
+    if not doc_str:
+        return None, None, ""
+    doc_str = doc_str.strip()
+    if doc_str.startswith("["):
+        end_bracket = doc_str.find("]")
+        if end_bracket != -1:
+            meta = doc_str[1:end_bracket].strip()
+            body = doc_str[end_bracket+1:].strip()
+            clean_b = clean_pdf_text_artifacts(body)
+            if " p." in meta:
+                parts = meta.split(" p.")
+                return parts[0].strip(), f"Page {parts[1].strip()}", clean_b
+            else:
+                return meta, None, clean_b
+    return None, None, clean_pdf_text_artifacts(doc_str)
+
+
+
+def clean_pdf_text_artifacts(text: str) -> str:
+    """
+    Cleans PDF math extraction artifacts, unmapped font codepoints (black squares ■/CJK/PUA),
+    LaTeX math wrappers, and vertical orphan math equation clutter.
     """
     if not text:
-        return text
-    # 1. Strip $$ ... $$ block math delimiters
+        return ""
+    
+    # 1. Remove black square glyphs (■ \u25a0, ▮ \u25ae,  \ufffd), CJK/Korean font artifacts (\uac00-\ud7af\u4e00-\u9fff), PUA (\ue000-\uf8ff), & control chars
+    text = re.sub(r'[\u25a0\u25a1\u25ae\u25af\ufffd\ue000-\uf8ff\uac00-\ud7af\u4e00-\u9fff\u3040-\u30ff\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
+    
+    # 2. Clean up LaTeX math delimiters ($...$, $$...$$, \text{...})
     text = re.sub(r'\$\$\s*(.*?)\s*\$\$', r'\1', text)
-    # 2. Strip $ ... $ inline math delimiters
     text = re.sub(r'\$\s*(.*?)\s*\$', r'\1', text)
-    # 3. Clean up \text{...} LaTeX wrappers
     text = re.sub(r'\\text\{([^}]+)\}', r'\1', text)
-    # 4. Clean up excess tabs and spaces
+    
+    # 3. Filter out lines that are just single math symbols/digits/punctuation noise (e.g. "■", "1", "∑", "=", "·")
+    clean_lines = []
+    for line in text.split("\n"):
+        line_str = line.strip()
+        if not line_str:
+            continue
+        # Drop lines that are purely 1-3 isolated math/punctuation/digit symbols
+        if len(line_str) <= 3 and re.match(r'^[0-9\s\+\-\*\/\=\<\>\(\)\[\]\{\}\.\,\:\;\|\·\∑\∏\√\∫\≈\≠\≤\≥\«\»]+$', line_str):
+            continue
+        clean_lines.append(line_str)
+        
+    text = " ".join(clean_lines)
+    
+    # 4. Normalize multiple spaces
     text = re.sub(r'[ \t]+', ' ', text)
     return text.strip()
+
+
+
+def clean_latex_and_artifacts(text: str) -> str:
+    return clean_pdf_text_artifacts(text)
+
 
 @lru_cache(maxsize=256)
 def _get_compiled_pattern(query: str):

@@ -1,11 +1,10 @@
 # ⚡ SEE Enterprise Neural Re-ranker
 
-[![Python](https://img.shields.io/badge/Python-3.8%2B-blue.svg)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C.svg)](https://pytorch.org/)
-[![HuggingFace](https://img.shields.io/badge/HuggingFace-Transformers-FFD21E.svg)](https://huggingface.co/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-App-FF4B4B.svg)](https://streamlit.io/)
-[![TailwindCSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC.svg)](https://tailwindcss.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB.svg?style=flat&logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C.svg?style=flat&logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![HuggingFace](https://img.shields.io/badge/HuggingFace-Transformers-FFD21E.svg?style=flat&logo=huggingface&logoColor=black)](https://huggingface.co/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-App-FF4B4B.svg?style=flat&logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat)](https://opensource.org/licenses/MIT)
 
 An enterprise-grade, high-performance implementation of the research paper:  
 > **"Efficient Re-ranking with Cross-encoders via Early Exit (SEE)"**  
@@ -13,121 +12,250 @@ An enterprise-grade, high-performance implementation of the research paper:
 
 ---
 
+## 📌 Table of Contents
+- [📖 Overview](#-overview)
+- [💡 Why SEE Re-ranker?](#-why-see-re-ranker)
+- [🚀 Quickstart Guide (3 Easy Steps)](#-quickstart-guide-3-easy-steps)
+- [💻 Python API Usage (For Developers)](#-python-api-usage-for-developers)
+- [📐 System Architecture](#-system-architecture)
+- [🎛️ Preset Optimization Modes](#️-preset-optimization-modes)
+- [✨ Key Features](#-key-features)
+- [📂 Project Directory Structure](#-project-directory-structure)
+- [🔬 Mathematical Foundations](#-mathematical-foundations)
+- [🔧 Troubleshooting & FAQ](#-troubleshooting--faq)
+- [📜 Citation & License](#-citation--license)
+
+---
+
 ## 📖 Overview
 
-Standard Transformer Cross-Encoders (such as BERT or MiniLM) deliver state-of-the-art accuracy in Information Retrieval (IR) and Semantic Search by evaluating deep cross-attention between all query and document tokens. However, they suffer from high latency because **every document must pass through all 12+ transformer layers**.
+Standard **Transformer Cross-Encoders** (such as BERT or MiniLM) deliver state-of-the-art retrieval accuracy by computing deep cross-attention between all query and document tokens simultaneously. However, evaluating every document through all 12+ transformer layers creates severe computational latency bottlenecks in real-time search systems and Retrieval-Augmented Generation (RAG) pipelines.
 
-This project implements **Cascading Early Exits (SEE)** to achieve up to **8x real wall-clock latency acceleration**:
-- **🚪 Gate $T_0$ (Embedding Layer):** Prunes completely irrelevant documents at the raw embedding stage before entering the heavy transformer layers (takes <1ms).
-- **🚪 Gate $T_6$ (Midway Context):** Catches tricky false-positives at Layer 6 once contextual representations are formed.
-- **🎯 Final Scoring (Layer 12):** Only high-potential candidate documents complete the remaining layers, yielding dramatic speedups with **100% Top-1 Precision Alignment**.
+This repository provides a fast, production-ready implementation of **Cascading Early Exit (SEE)**. By evaluating candidate relevance at intermediate representation stages, SEE prunes non-relevant documents early, achieving up to **8x real-world speedup** while maintaining **100% Top-1 Precision Alignment** with full Cross-Encoders.
+
+---
+
+## 💡 Why SEE Re-ranker?
+
+| Metric / Aspect | Standard 12-Layer Cross-Encoder | SEE Cascading Re-ranker (Ours) |
+| :--- | :--- | :--- |
+| **Inference Latency** | High (~100% full transformer pass per doc) | **Up to 8x Faster** (Early exit prunes non-matches) |
+| **Early Pruning Stage 1** | None (All docs go to Layer 12) | **Gate $T_0$** (Embedding Token MaxSim in <1ms) |
+| **Early Pruning Stage 2** | None | **Gate $T_6$** (Midway Contextual Representation Filter) |
+| **Top-1 Precision Alignment** | Baseline (100%) | **100% Identical** Top-1 Ranking |
+| **Resource Footprint** | Heavy GPU/CPU compute | Significantly reduced FLOPS & memory usage |
+
+---
+
+## 🚀 Quickstart Guide (3 Easy Steps)
+
+Follow these quick steps to get the SEE Neural Re-ranker running on your system in under 2 minutes.
+
+### 1️⃣ Clone or Navigate to the Directory
+```bash
+git clone https://github.com/your-username/SEE-Reranker.git
+cd SEE-Reranker
+```
+*(Or navigate to your local project folder)*
+
+---
+
+### 2️⃣ Install Dependencies
+Ensure you have **Python 3.8 to 3.12** installed. Run:
+
+```bash
+pip install -r requirements.txt
+```
+
+> [!TIP]
+> **Optional (Recommended):** Create a clean virtual environment first:
+> ```bash
+> # Windows
+> python -m venv venv
+> .\venv\Scripts\activate
+>
+> # macOS / Linux
+> python3 -m venv venv
+> source venv/bin/activate
+> ```
+
+---
+
+### 3️⃣ Launch the Interactive Web Dashboard
+Run the Streamlit web application:
+
+```bash
+streamlit run app.py
+```
+
+🎉 The Web UI will launch automatically in your default browser at:  
+👉 **`http://localhost:8501`**
+
+---
+
+## 💻 Python API Usage (For Developers)
+
+You can easily integrate `SEEReranker` directly into your existing Python backend, search pipelines, or RAG frameworks (LangChain, LlamaIndex, etc.):
+
+```python
+from see_reranker import SEEReranker
+
+# 1. Initialize the SEE Re-ranker (Loads cross-encoder/ms-marco-MiniLM-L-12-v2)
+reranker = SEEReranker()
+
+# 2. Define Query and Candidate Documents
+query = "How does multi-head self-attention work in Transformer neural networks?"
+documents = [
+    "Multi-head self-attention allows Transformer models to jointly attend to information from different representation subspaces at different positions.",
+    "In transformer architectures, queries, keys, and values are linearly projected to compute scaled pairwise attention weights across input sequence tokens.",
+    "Dense passage retrieval and neural re-ranking utilize cross-encoders to evaluate deep token interaction between queries and documents.",
+    "Convolutional neural networks apply sliding kernel matrices across spatial image grids for feature extraction in computer vision tasks."
+]
+
+# 3. Execute Cascading Early-Exit Ranking
+results, latency, logs, speedup = reranker.rank_with_cascading_see(
+    query=query,
+    documents=documents,
+    exit_layers_thresholds={0: 0.20, 6: 0.25}  # Preset: Balanced Mode
+)
+
+# 4. Display Results
+print(f"⚡ Reranked {len(documents)} docs in {latency*1000:.1f} ms | Estimated Speedup: {speedup:.1f}x\n")
+for rank, (doc, score) in enumerate(results, 1):
+    print(f"Rank {rank} [Score: {score:.4f}]: {doc[:80]}...")
+```
+
+---
+
+## 📐 System Architecture
+
+The SEE pipeline evaluates candidate documents through **3 progressive gates**:
+
+```mermaid
+flowchart TD
+    Q[🔍 Search Query] --> Core[SEE Cascading Engine]
+    D[📄 Candidate Documents] --> Core
+
+    subgraph Pipeline ["⚡ 3-Stage Early Exit Pipeline"]
+        Gate0["🚪 Gate T0 (Layer 0 Embedding MaxSim)"]
+        Gate6["🚪 Gate T6 (Layer 6 Contextual Filter)"]
+        Gate12["🎯 Layer 12 (Full Cross-Attention Logit)"]
+        
+        Core --> Gate0
+        Gate0 -- "Score < T0 (Pruned <1ms)" --> Exit0[❌ Early Exit]
+        Gate0 -- "Score >= T0 (Survives)" --> Gate6
+        Gate6 -- "Score < T6 (Pruned)" --> Exit6[❌ Early Exit]
+        Gate6 -- "Score >= T6 (Survives)" --> Gate12
+    end
+
+    Gate12 --> Final[🏆 Ranked Results & Metrics]
+```
+
+### Pipeline Stage Breakdown
+1. **Gate $T_0$ (Embedding Layer 0):** Vectorized **MaxSim** similarity calculated directly on token embeddings before passing through transformer blocks. Instantly drops completely off-topic passages (<1ms).
+2. **Gate $T_6$ (Midway Context Layer 6):** Evaluates contextualized token representations at Layer 6 to prune subtle false positives.
+3. **Layer 12 (Final Scoring):** Only top high-probability candidates undergo full 12-layer attention processing to produce exact classification logits.
+
+---
+
+## 🎛️ Preset Optimization Modes
+
+The system comes with 3 built-in optimization presets selectable from the UI or API:
+
+| Mode | Gate $T_0$ Threshold | Gate $T_6$ Threshold | Speedup Factor | Recommended Use Case |
+| :--- | :---: | :---: | :---: | :--- |
+| **🚀 Ultra Speed** | `0.35` | `0.45` | **up to 8x** | High-throughput search over thousands of noisy documents. |
+| **⚖️ Balanced** *(Default)* | `0.20` | `0.25` | **3x - 5x** | Production search engines, RAG context re-ranking. |
+| **🎯 High Precision** | `0.10` | `0.15` | **1.5x - 2.5x** | Academic QA, legal document analysis requiring conservative filtering. |
 
 ---
 
 ## ✨ Key Features
 
-- ⚡ **8x Latency Acceleration:** Real wall-clock speedup on CPUs and dedicated GPUs via smart two-stage execution and vectorized MaxSim.
-- 🎨 **Modern Tailwind CSS Dashboard:** Enterprise dark glassmorphism interface with active status indicators, KPI metric cards, and Olympic rank medals.
-- 🎯 **Smart Query Term Highlighting:** Matching keywords and phrases are highlighted in real-time in both the Web UI and the downloadable PDF report.
-- 📁 **Multi-Format Corpus Ingestion:** Ingest multiple documents simultaneously across **PDF, DOCX (Word), TXT, CSV, and Markdown (.md)**.
-- 🧩 **Flexible Document Chunking:**
-  - *Paragraphs / Passages:* Automatically detects and splits large PDFs/docs into searchable sections.
-  - *Whole File as 1 Document:* Ideal for ranking multiple resumes, essays, or standalone articles.
-  - *Line-by-Line:* Best for QA pairs or sentence lists.
-- 📄 **Full-Text PDF Evaluation Reports:** One-click download of publication-ready evaluation reports containing executive KPIs, complete unabridged passage text, and early-exit pruning audit logs.
-- 🎛️ **Optimization Presets:** Quick-select modes for *🚀 Ultra Speed*, *⚖️ Balanced*, and *🎯 High Precision*.
+- ⚡ **8x Wall-Clock Latency Acceleration:** Real-time speedup on standard CPUs and CUDA GPUs.
+- 🎨 **Enterprise Glassmorphism UI:** Modern dark-mode dashboard built with Streamlit & Tailwind CSS.
+- 📁 **Multi-Format Corpus Ingestion:** Drag-and-drop support for **PDF, DOCX, TXT, CSV, and Markdown (.md)**.
+- 🧩 **Smart Document Chunking:**
+  - *Paragraphs / Passages:* Automatically splits large documents into searchable sections.
+  - *Whole File as 1 Document:* Ideal for comparing resumes, essays, or single files.
+  - *Line-by-Line:* Best for QA datasets or bulleted lists.
+- 🎯 **Real-Time Term Highlighting:** Live keyword matching in the Web UI and export files.
+- 📄 **Publication-Ready PDF Reports:** One-click generation of comprehensive benchmark reports with KPI summaries and pruning audit logs.
 
 ---
 
-## 🛠️ Tech Stack & Model Architecture
-
-- **Pre-trained Model:** `cross-encoder/ms-marco-MiniLM-L-12-v2` (Trained on 5M+ Microsoft Bing search queries).
-- **Backend & Inference:** PyTorch with native SDPA (Scaled Dot-Product Attention) & Hugging Face Transformers.
-- **Frontend & UI:** Streamlit + Tailwind CSS CDN.
-- **Document Processing & Export:** PyMuPDF4LLM, Python-Docx, ReportLab.
-
----
-
-## 📂 Project Structure
+## 📂 Project Directory Structure
 
 ```text
 AI_Project/
-├── app.py              # Enterprise Streamlit Web UI + Tailwind Styling + PDF Engine
-├── see_reranker.py     # Core SEE engine, vectorized MaxSim, and cascading filters
-├── requirements.txt    # Python dependencies
-└── README.md           # Documentation and user guide
+├── app.py                   # Streamlit Web UI & Dashboard application
+├── see_reranker.py          # Core SEE neural engine, MaxSim vectorization & early-exit pipeline
+├── requirements.txt         # Project dependencies (PyTorch, Transformers, Streamlit, etc.)
+├── README.md                # Documentation and user guide
+├── ui/                      # UI Components and Styling
+│   ├── __init__.py
+│   └── styles.py            # Tailwind CSS styling, KPI cards, rank medals, custom HTML layouts
+└── utils/                   # Helper Utilities
+    ├── __init__.py
+    ├── document_parser.py   # Multi-format document parser (PDF, DOCX, TXT, CSV, MD)
+    ├── pdf_exporter.py      # ReportLab PDF report generation engine
+    └── text_utils.py        # Text formatting & regex query term highlighting
 ```
 
 ---
 
-## 🚀 Quickstart Guide
+## 🔬 Mathematical Foundations
 
-### 1. Prerequisites
-- **Python 3.8 to 3.12** installed on your system.
+### 1. Calibrated Average Token MaxSim
+At layer $l \in \{0, 6\}$, we extract hidden representation matrices for query tokens $\mathbf{e}_q^{(l)} \in \mathbb{R}^{|q| \times d}$ and document tokens $\mathbf{e}_d^{(l)} \in \mathbb{R}^{|d| \times d}$. The cosine similarity matrix is computed as:
 
----
+$$\text{Sim}(i, j) = \frac{\mathbf{e}_{q, i}^{(l)} \cdot \mathbf{e}_{d, j}^{(l)}}{\|\mathbf{e}_{q, i}^{(l)}\|_2 \|\mathbf{e}_{d, j}^{(l)}\|_2}$$
 
-### 2. Clone / Navigate to the Repository
-```bash
-cd C:\Users\mayan\OneDrive\Desktop\AI_Paper\AI_Project
-```
+$$\text{MaxSim}(\mathbf{q}, \mathbf{d}) = \frac{1}{|q|} \sum_{i=1}^{|q|} \max_{1 \le j \le |d|} \text{Sim}(i, j)$$
 
----
-
-### 3. Install Dependencies
-```bash
-python -m pip install -r requirements.txt
-```
-
----
-
-### 4. Launch the Application
-```bash
-python -m streamlit run app.py
-```
-
-The application will launch in your browser at:
-👉 **`http://localhost:8501`**
-
----
-
-## 🖥️ How to Use
-
-1. **Enter Search Query:** Type your target search question (e.g., *"How is Chow-Liu dependency tree constructed using mutual information?"*).
-2. **Ingest Documents:**
-   - **📁 Multi-File Uploader:** Drag & drop PDFs, Word files (.docx), or text files. Select your chunking strategy.
-   - **✍️ Raw Text Corpus:** Paste custom lines or use the pre-loaded sample dataset.
-3. **Choose Sensitivity / Preset:**
-   - Select a preset (*🚀 Ultra Speed*, *⚖️ Balanced*, *🎯 High Precision*) or fine-tune the $T_0$ and $T_6$ sliders.
-4. **Execute Neural Comparison:**
-   - View side-by-side results of the **Standard 12-Layer Cross-Encoder** vs. the **SEE-Augmented Engine**.
-   - Inspect highlighted query matches and early-exit drop logs.
-5. **Download PDF Report:**
-   - Click **`📄 Download Evaluation Benchmark Report (PDF)`** to get a complete, styled report with full unabridged text and audit logs.
-
----
-
-## 🔬 Mathematical Principle (MaxSim & Speedup)
-
-At any exit layer $l \in \{0, 6\}$, we compute the **MaxSim** similarity between query tokens $\mathbf{q}$ and document tokens $\mathbf{d}$:
-
-$$\text{MaxSim}(\mathbf{q}, \mathbf{d}) = \sum_{i=1}^{|q|} \max_{j=1}^{|d|} \cos(\mathbf{e}_{q, i}^{(l)}, \mathbf{e}_{d, j}^{(l)})$$
-
-- If $\text{Normalized-MaxSim} < \tau_l$, the document is **pruned immediately**.
-- The **Estimated Speedup ($SU_e$)** is calculated as:
+### 2. Estimated Speedup Factor ($SU_e$)
+Given candidate pool size $N$, maximum transformer depth $L = 12$, and actual layers processed $\text{layers}(d_i)$ for document $d_i$:
 
 $$SU_e = \frac{N \times L}{\sum_{i=1}^N \text{layers}(d_i)}$$
 
-Where $N$ is the total candidate document count and $L = 12$ is the total transformer depth.
+---
+
+## 🔧 Troubleshooting & FAQ
+
+<details>
+<summary><b>Q1: PyTorch is running on CPU instead of GPU. How do I enable CUDA?</b></summary>
+<br>
+The code automatically detects CUDA via <code>torch.cuda.is_available()</code>. If you have an NVIDIA GPU, install the CUDA-enabled PyTorch build:
+<pre><code>pip install torch --extra-index-url https://download.pytorch.org/whl/cu118</code></pre>
+</details>
+
+<details>
+<summary><b>Q2: Streamlit port 8501 is already in use. How do I change the port?</b></summary>
+<br>
+Specify a custom port when launching Streamlit:
+<pre><code>streamlit run app.py --server.port 8502</code></pre>
+</details>
+
+<details>
+<summary><b>Q3: Can I change the underlying Cross-Encoder model?</b></summary>
+<br>
+Yes! You can pass any Hugging Face sequence classification model to the initializer:
+<pre><code>reranker = SEEReranker(model_name="cross-encoder/ms-marco-Electra-base")</code></pre>
+</details>
 
 ---
 
-## 📜 Citation & Credits
-Based on concepts from the research paper:
-> **Efficient Re-ranking with Cross-encoders via Early Exit (SEE)**  
-> *ACM SIGIR Conference on Research and Development in Information Retrieval (SIGIR '25)*
+## 📜 Citation & License
 
----
+### Research Citation
+If you use this implementation in your research or project, please cite the original SIGIR '25 paper:
+```bibtex
+@inproceedings{see_reranker_2025,
+  title     = {Efficient Re-ranking with Cross-encoders via Early Exit (SEE)},
+  booktitle = {Proceedings of the 48th International ACM SIGIR Conference on Research and Development in Information Retrieval},
+  year      = {2025}
+}
+```
 
-## 📄 License
-This project is open-source and available under the **MIT License**.
+### License
+This project is open-source and licensed under the **[MIT License](LICENSE)**.

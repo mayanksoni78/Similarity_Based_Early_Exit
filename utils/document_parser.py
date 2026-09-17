@@ -1,55 +1,65 @@
 import io
 import csv
 import streamlit as st
+from utils.text_utils import clean_pdf_text_artifacts
 
 def extract_text_from_file(uploaded_file, split_mode="Paragraphs / Passages"):
     """
     Ultra-fast document text extraction supporting TXT, MD, PDF, DOCX, and CSV.
-    Uses high-performance PyMuPDF C++ bindings for instant PDF parsing.
+    Uses high-performance PyMuPDF C++ bindings for instant PDF parsing with artifact cleaning.
     """
     docs = []
     file_name = uploaded_file.name
     lower_name = file_name.lower()
     
     try:
+        try:
+            uploaded_file.seek(0)
+        except Exception:
+            pass
+
         if lower_name.endswith((".txt", ".md")):
             content = uploaded_file.read().decode("utf-8", errors="ignore")
+            clean_content = clean_pdf_text_artifacts(content)
             if split_mode == "Whole File as 1 Document":
-                if content.strip():
-                    docs.append(f"[{file_name}] {content.strip()[:1000]}")
+                if clean_content.strip():
+                    docs.append(f"[{file_name}] {clean_content.strip()[:1000]}")
             elif split_mode == "Line by Line":
-                lines = [f"[{file_name}] {l.strip()}" for l in content.split("\n") if l.strip()]
+                lines = [f"[{file_name}] {l.strip()}" for l in clean_content.split("\n") if l.strip()]
                 docs.extend(lines)
             else:
-                paras = [f"[{file_name}] {p.strip()}" for p in content.split("\n\n") if len(p.strip()) > 10]
+                paras = [f"[{file_name}] {p.strip()}" for p in clean_content.split("\n\n") if len(p.strip()) > 10]
                 if not paras:
-                    paras = [f"[{file_name}] {l.strip()}" for l in content.split("\n") if len(l.strip()) > 10]
+                    paras = [f"[{file_name}] {l.strip()}" for l in clean_content.split("\n") if len(l.strip()) > 10]
                 docs.extend(paras)
             
         elif lower_name.endswith(".pdf"):
-            # pyrefly: ignore [missing-import]
             import pymupdf  # Fast C++ PyMuPDF engine
             file_bytes = uploaded_file.read()
             doc = pymupdf.open(stream=file_bytes, filetype="pdf")
             
             full_text = ""
             for page_num, page in enumerate(doc, 1):
-                text = page.get_text("text") or ""
-                if not text.strip():
-                    continue
-                
                 if split_mode == "Paragraphs / Passages":
-                    paras = [f"[{file_name} p.{page_num}] {p.strip()}" for p in text.split("\n\n") if len(p.strip()) > 15]
-                    if not paras:
-                        paras = [f"[{file_name} p.{page_num}] {l.strip()}" for l in text.split("\n") if len(l.strip()) > 15]
-                    docs.extend(paras)
+                    blocks = page.get_text("blocks")
+                    for b in blocks:
+                        # b is (x0, y0, x1, y1, "text", block_no, block_type)
+                        if len(b) >= 5 and b[4]:
+                            raw_b_text = b[4].replace("\n", " ").strip()
+                            clean_b_text = clean_pdf_text_artifacts(raw_b_text)
+                            if len(clean_b_text) >= 15:
+                                docs.append(f"[{file_name} p.{page_num}] {clean_b_text}")
                 else:
-                    full_text += f"\n{text}"
-                    
+                    raw_text = page.get_text("text") or ""
+                    text = clean_pdf_text_artifacts(raw_text)
+                    if text.strip():
+                        full_text += f"\n{text}"
+                        
             if split_mode == "Whole File as 1 Document" and full_text.strip():
-                docs.append(f"[{file_name}] {full_text.strip()[:1000]}")
+                docs.append(f"[{file_name}] {full_text.strip()[:1500]}")
             elif split_mode == "Line by Line" and full_text.strip():
                 docs.extend([f"[{file_name}] {l.strip()}" for l in full_text.split("\n") if len(l.strip()) > 10])
+
                 
         elif lower_name.endswith(".docx"):
             import docx

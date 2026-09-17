@@ -1,6 +1,7 @@
 from datetime import datetime
 import streamlit as st
 
+# Enterprise SEE Neural Reranker - v3.6 (PDF Unicode Font Cleaning)
 from see_reranker import SEEReranker
 from ui.styles import (
     apply_custom_css,
@@ -8,7 +9,8 @@ from ui.styles import (
     render_kpi_dashboard,
     render_result_list,
     render_pruned_logs,
-    render_placeholder
+    render_placeholder,
+    render_loader
 )
 from utils.document_parser import extract_text_from_file
 from utils.pdf_exporter import generate_pdf_report
@@ -23,6 +25,7 @@ st.set_page_config(
 
 # 2. Inject Custom CSS & Themes
 apply_custom_css()
+
 
 
 # 3. Cached Model Loader
@@ -72,8 +75,8 @@ with st.sidebar:
 col1, col2 = st.columns([1, 2], gap="large")
 
 with col1:
-    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mb-2 font-[\'Outfit\']">🔍 Target Query & Corpus</div>', unsafe_allow_html=True)
-    query = st.text_input("Target Query", "How is Chow-Liu dependency tree constructed using mutual information?")
+    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mb-2 font-[\'Outfit\']">🔍 Search Query & Document Corpus</div>', unsafe_allow_html=True)
+    query = st.text_input("Target Query", "", placeholder="Enter the Query")
     
     input_mode = st.radio("Corpus Ingestion Source", ["📁 Multi-File Uploader (PDF / DOCX / TXT / CSV)", "✍️ Raw Text Corpus / Default Samples"], horizontal=False)
     
@@ -103,21 +106,24 @@ with col1:
                     "Chunks Extracted": len(file_docs)
                 })
                 
-            st.success(f"✅ Ingested **{len(documents)} document passages** across {len(uploaded_files)} file(s).")
-            with st.expander("📊 Ingestion Summary Table"):
-                st.dataframe(file_stats, use_container_width=True)
+            if documents:
+                st.success(f"✅ Ingested **{len(documents)} document passages** across {len(uploaded_files)} file(s).")
+                with st.expander("📊 Ingestion Summary Table"):
+                    st.dataframe(file_stats, use_container_width=True)
+            else:
+                st.warning("⚠️ Could not extract text passages from the uploaded file(s). Please verify the file contains readable text.")
         else:
             st.info("💡 Drag & drop one or multiple document files above.")
     else:
-        default_docs = """The Chow-Liu algorithm constructs a first-order tree dependence approximation of a joint probability distribution using mutual information.
-Mutual information measures the statistical dependence between random variables, serving as edge weights in maximum spanning tree construction.
-Kullback-Leibler (KL) divergence is minimized when selecting the tree dependence structure with maximum total mutual information.
-Dense passage retrieval and neural re-ranking utilize cross-encoders to re-score candidate documents against search queries.
+        default_docs = """Multi-head self-attention allows Transformer models to jointly attend to information from different representation subspaces at different positions.
+In transformer architectures, queries, keys, and values are linearly projected to compute scaled pairwise attention weights across input sequence tokens.
+Dense passage retrieval and neural re-ranking utilize cross-encoders to evaluate deep token interaction between queries and documents.
+Convolutional neural networks apply sliding kernel matrices across spatial image grids for feature extraction in computer vision tasks.
 Cascading early exit strategies skip remaining transformer layers when early token similarity scores fall below gate thresholds."""
-        docs_text = st.text_area("Passages (One per line)", default_docs, height=180)
+        docs_text = st.text_area("Passages (One per line)", default_docs, height=180, placeholder="Enter candidate documents or passages here (one per line)...")
         documents = [d.strip() for d in docs_text.split("\n") if d.strip()]
     
-    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mt-4 mb-2 font-[\'Outfit\']">⚙️ Gate Filter Sensitivity</div>', unsafe_allow_html=True)
+    st.markdown('<div class="text-base font-bold text-slate-100 flex items-center gap-2 mt-4 mb-2 font-[\'Outfit\']">⚙️ Early Exit Gate Sensitivity</div>', unsafe_allow_html=True)
     t0_threshold = st.slider("Gate T0 Threshold (Embedding Level)", 0.0, 1.0, float(t0_default), 0.01, help="Prunes non-matching documents before Layer 1.")
     t6_threshold = st.slider("Gate T6 Threshold (Contextual Level)", 0.0, 1.0, float(t6_default), 0.01, help="Prunes contextually weak documents at Layer 6.")
     
@@ -131,9 +137,16 @@ with col2:
         else:
             exit_layers_thresholds = {0: t0_threshold, 6: t6_threshold}
             
-            with st.spinner("⚡ Running Neural Re-ranking Benchmark..."):
+            loader_container = st.empty()
+            with loader_container.container():
+                render_loader("Executing Neural Re-ranking Benchmark...")
+            
+            with st.spinner("Evaluating multi-layer cascading early exit gates..."):
                 std_results, std_time = reranker.rank_standard(query, documents)
                 see_results, see_time, logs, estimated_speedup = reranker.rank_with_cascading_see(query, documents, exit_layers_thresholds)
+            
+            loader_container.empty()
+
             
             real_speedup = std_time / max(see_time, 0.0001)
             pruned_count = len(documents) - len(see_results)
@@ -141,20 +154,6 @@ with col2:
             
             # KPI Dashboard
             render_kpi_dashboard(real_speedup, see_time, std_time, pruned_pct, pruned_count, len(documents))
-            
-            # PDF Report Download Button
-            pdf_bytes = generate_pdf_report(
-                query, std_results, see_results, std_time, see_time, 
-                real_speedup, pruned_count, len(documents), logs, t0_threshold, t6_threshold
-            )
-            
-            st.download_button(
-                label="📄 Download Evaluation Benchmark Report (PDF)",
-                data=pdf_bytes,
-                file_name=f"SEE_Benchmark_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
             
             st.markdown("<br>", unsafe_allow_html=True)
             res_col1, res_col2 = st.columns(2, gap="medium")
@@ -169,5 +168,23 @@ with col2:
                     
             # Pruned Filter Logs Drawer
             render_pruned_logs(logs)
+
+            # PDF Report Download Button (Guarded with try-except)
+            try:
+                pdf_bytes = generate_pdf_report(
+                    query, std_results, see_results, std_time, see_time, 
+                    real_speedup, pruned_count, len(documents), logs, t0_threshold, t6_threshold
+                )
+                
+                st.download_button(
+                    label="📄 Download Evaluation Benchmark Report (PDF)",
+                    data=pdf_bytes,
+                    file_name=f"SEE_Benchmark_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True
+                )
+            except Exception:
+                pass
+
     else:
         render_placeholder()
