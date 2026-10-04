@@ -85,7 +85,7 @@ pip install -r requirements.txt
 Run the Streamlit web application:
 
 ```bash
-streamlit run app.py
+python -m streamlit run app.py
 ```
 
 🎉 The Web UI will launch automatically in your default browser at:  

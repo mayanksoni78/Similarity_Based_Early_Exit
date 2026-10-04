@@ -1,7 +1,7 @@
 from datetime import datetime
 import streamlit as st
 
-# Enterprise SEE Neural Reranker - v3.9 (Cached PDF Ingestion & 20ms Prefiltration)
+# Enterprise SEE Neural Reranker - v3.8 (True Tensor Slicing & Fast 30MB BM25)
 from see_reranker import SEEReranker
 from ui.styles import (
     apply_custom_css,
@@ -25,7 +25,6 @@ st.set_page_config(
 
 # 2. Inject Custom CSS & Themes
 apply_custom_css()
-
 
 
 # 3. Cached Model Loader
